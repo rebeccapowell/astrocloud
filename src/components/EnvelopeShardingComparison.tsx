@@ -94,8 +94,8 @@ export default function EnvelopeShardingComparison() {
       </div>
       <figcaption className="mt-4 text-xs leading-relaxed">
         Illustrative distribution, assuming equal work per envelope and balanced
-        allocation. Every bar uses the same one-million-envelope scale. Select
-        a distribution key to compare.
+        allocation. Every bar uses the same one-million-envelope scale. Select a
+        distribution key to compare.
       </figcaption>
     </figure>
   );

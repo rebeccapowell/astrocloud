@@ -46,7 +46,7 @@ The value is reducing the lead time and organisational friction involved in resp
 
 ![308 TB across five sites, nearly 200 million accounts, over 500 tables and more than 8,000 stored procedures](/assets/posts/docusign-architecture/scale.svg)
 
-*Reported scale of the original estate. Source: [Microsoft's November 2026 customer story](https://www.microsoft.com/en/customers/story/27599-docusign-azure-sql-database). The footprint is aggregated across five sites, not the size of one database instance.*
+_Reported scale of the original estate. Source: [Microsoft's November 2026 customer story](https://www.microsoft.com/en/customers/story/27599-docusign-azure-sql-database). The footprint is aggregated across five sites, not the size of one database instance._
 
 My first reaction to that number was to wonder whether the PDFs were stored in SQL Server. Fortunately, the engineering article describes a separate document storage system.
 
@@ -96,7 +96,7 @@ This is why the solution was architectural rather than just a bigger machine.
 
 ![Conceptual decomposition from DSDB into accounts, search, separate domains and envelope shards](/assets/posts/docusign-architecture/decomposition.svg)
 
-*Reconstructed logical view. The specific physical layout is not implied by this diagram.*
+_Reconstructed logical view. The specific physical layout is not implied by this diagram._
 
 The team first extracted relatively independent functional domains, including address books, brands, templates and blob metadata. The more demanding step was distributing the envelope workload across databases (EVDB), with a separate consolidated search view (ESDB) using Azure SQL Database Hyperscale.
 
@@ -108,7 +108,7 @@ That makes the envelope an excellent candidate for a distribution boundary. In d
 
 ![One customer account with six envelopes distributed across three independent shards](/assets/posts/docusign-architecture/envelope-aggregate.svg)
 
-*Conceptual example. Envelope-related records can stay together even when two envelopes from the same account reside on different databases.*
+_Conceptual example. Envelope-related records can stay together even when two envelopes from the same account reside on different databases._
 
 ### High cardinality is an advantage here
 
@@ -155,7 +155,7 @@ Docusign rejected an envelope-to-shard directory that would grow with the number
 
 ![Legacy UUIDv4 envelopes route to DSDB; UUIDv8 envelopes route to the encoded shard](/assets/posts/docusign-architecture/uuid-routing.svg)
 
-*Conceptual routing based on Docusign's description. The exact byte layout is not specified here.*
+_Conceptual routing based on Docusign's description. The exact byte layout is not specified here._
 
 This avoids an external lookup for every envelope. It is elegant, especially because the UUID version distinguishes legacy identifiers from the new ones.
 
@@ -167,7 +167,7 @@ I would prefer the encoded identifier to represent a logical shard, not a physic
 
 ![Proposed logical shard map translating logical partitions into physical database locations](/assets/posts/docusign-architecture/logical-shards.svg)
 
-*Proposed alternative, not a claim about Docusign's implementation.*
+_Proposed alternative, not a claim about Docusign's implementation._
 
 A mapping table containing billions of envelope IDs is a very different proposition from a small, versioned directory containing a few thousand logical shard IDs. The latter can be cached in each service instance. It introduces some coordination complexity, especially during moves, but preserves the option to consolidate, retire or relocate physical infrastructure.
 
@@ -193,7 +193,7 @@ The five production sites mentioned in the migration article should not be equat
 
 ![Conceptual European and US deployments with independent database layers and envelope shards](/assets/posts/docusign-architecture/geographic-sites.svg)
 
-*Reconstructed example inspired by the Deployment Stamp pattern. The precise deployment topology, shard counts and sharing of ancillary services are not disclosed.*
+_Reconstructed example inspired by the Deployment Stamp pattern. The precise deployment topology, shard counts and sharing of ancillary services are not disclosed._
 
 Geographic placement answers where an account's agreement data is stored. Envelope placement answers which database handles a particular transaction within the applicable deployment context. Functional decomposition answers which data store owns a particular type of data.
 
@@ -255,7 +255,7 @@ Docusign took advantage of the lifecycle of the business transaction rather than
 
 ![Migration sequence: prepare, move site, validate, then ramp new envelope creation](/assets/posts/docusign-architecture/migration.svg)
 
-*Simplified migration sequence. Existing envelopes remain on their original path while new ones are routed to EVDB after account enablement.*
+_Simplified migration sequence. Existing envelopes remain on their original path while new ones are routed to EVDB after account enablement._
 
 The team found that moving individual accounts across environments incurred too much network latency because their shared account database was still on-premises. They therefore moved each site's DSDB as a unit, validated the new location and only then gradually enabled envelope sharding. Starting new envelope writes in EVDB closed the straightforward fallback path.
 
@@ -338,4 +338,4 @@ The most valuable architecture is not necessarily the one that best satisfies to
 - [Docusign API endpoint base paths](https://developers.docusign.com/platform/api-endpoint-base-paths)
 - [iText case study: Docusign eSignature and .NET](https://itextpdf.com/resources/case-studies/how-docusign-uses-itext-their-esignature-electronic-signature-solution)
 
-*TL;AI: This article was developed from a conversation with ChatGPT about the published Docusign migration and consolidates AI-assisted analysis, original illustrative diagrams and the author's questions. It is not an insider account of Docusign's infrastructure.*
+_TL;AI: This article was developed from a conversation with ChatGPT about the published Docusign migration and consolidates AI-assisted analysis, original illustrative diagrams and the author's questions. It is not an insider account of Docusign's infrastructure._
