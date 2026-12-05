@@ -1,0 +1,341 @@
+---
+title: "Docusign, 308 TB and the Architecture of Evolvability"
+author: Rebecca Powell
+pubDatetime: 2026-12-05T07:00:00+01:00
+description: "What Docusign's Azure migration teaches us about SQL Server scaling, high-cardinality envelope sharding, geographic residency and the economics of architectural change."
+featured: false
+draft: false
+tags:
+  - architecture
+  - azure
+  - sql-server
+  - distributed-systems
+  - saas
+  - dotnet
+---
+
+import EnvelopeShardingComparison from "@/components/EnvelopeShardingComparison";
+
+Docusign's migration to Azure is not really a story about cloud migration. It is a story about a successful architecture reaching its evolutionary limits, and the engineering work needed to make it capable of evolving again.
+
+I recently read Josh Meier's [engineering article on the migration of eSignature to Azure](https://www.docusign.com/blog/how-we-migrated-esign-to-microsoft-azure-part-1). Three things immediately caught my attention: how a relational database grew to 308 TB, why the team chose to shard by envelope rather than customer account, and how that decision fits into its geographic deployment model.
+
+The most useful lesson is that the tenant, transaction, deployment and data residency boundaries do not have to be the same thing. Separating them can unlock a great deal of flexibility, but doing so retrospectively is expensive.
+
+## Cloud migration is not a business outcome
+
+Docusign makes a point that deserves more attention in enterprise cloud strategy:
+
+> We did not do this because public cloud is automatically cheaper.
+
+Cloud infrastructure buys optionality. If a database shard is approaching capacity, the act of provisioning another one becomes a deployment rather than a hardware procurement programme.
+
+| Dimension            | On-premises                            | Cloud                                        |
+| -------------------- | -------------------------------------- | -------------------------------------------- |
+| Capacity             | Long-range procurement forecasts       | Incremental provisioning                     |
+| Scaling              | Hardware acquisition                   | Deployment                                   |
+| Geographic expansion | Physical infrastructure                | Regional deployment, subject to availability |
+| Investment           | Upfront commitment                     | Consumption-based capacity                   |
+| Experimentation      | Often constrained by existing hardware | Temporary environments on demand             |
+
+This is not a guarantee of savings. Cloud pricing, licences, networking, data transfer and operational overhead can all change the economics. Docusign itself acknowledges that some of the expected savings are still prospective.
+
+The value is reducing the lead time and organisational friction involved in responding to change. Cloud is an enabler, not the outcome.
+
+## How did a relational database reach 308 TB?
+
+![308 TB across five sites, nearly 200 million accounts, over 500 tables and more than 8,000 stored procedures](/assets/posts/docusign-architecture/scale.svg)
+
+_Reported scale of the original estate. Source: [Microsoft's November 2026 customer story](https://www.microsoft.com/en/customers/story/27599-docusign-azure-sql-database). The footprint is aggregated across five sites, not the size of one database instance._
+
+My first reaction to that number was to wonder whether the PDFs were stored in SQL Server. Fortunately, the engineering article describes a separate document storage system.
+
+| Store             | Responsibility                                                    |
+| ----------------- | ----------------------------------------------------------------- |
+| DSDB (SQL Server) | Accounts, users, envelopes and operational state                  |
+| Blob storage      | Document content, including PDFs and images                       |
+| Sauce             | Proprietary key-value store for smaller, frequently accessed data |
+
+Blob metadata was in DSDB, but document payloads were stored separately. That makes the relational footprint particularly interesting.
+
+An envelope is more than a PDF. A plausible relational model includes document references, recipients, signature fields and their coordinates, routing rules, workflow state, audit events, notifications and identity verification records. This is an illustration, not Docusign's actual schema. Add indexes, historical records, account data and years of accumulated features, and even small records begin to add up.
+
+| Hypothetical lifetime envelopes | Amortised footprint per envelope |
+| ------------------------------: | -------------------------------: |
+|                       1 billion |                           308 KB |
+|                       5 billion |                          61.6 KB |
+|                      10 billion |                          30.8 KB |
+|                      20 billion |                          15.4 KB |
+|                      50 billion |                          6.16 KB |
+
+These are arithmetic examples using decimal units, not estimates of Docusign's actual envelope counts or row sizes. They distribute the entire database footprint across hypothetical volumes.
+
+I would love to see a breakdown of the largest tables, data-to-index ratio, compression, free allocated space, replication accounting and retention policies. Without those numbers, 308 TB is impressive, but not enough to determine storage efficiency.
+
+### Is Docusign a .NET shop?
+
+There is some evidence that will be familiar to those of us who have spent a long time in the Microsoft ecosystem. [iText's case study](https://itextpdf.com/resources/case-studies/how-docusign-uses-itext-their-esignature-electronic-signature-solution) confirms that eSignature was built on .NET and predominantly uses the C# version of its PDF library.
+
+A traditional ASP.NET/.NET Framework application, SQL Server and a stored-procedure-heavy data access layer would be a plausible historical starting point. That is an inference, not a verified technology inventory. The current runtime versions and hosting mix are not established by these sources.
+
+## A monolithic relational database is not necessarily bad architecture
+
+The original architecture supported a growing business for many years. That is a success, not evidence that every company should adopt distributed databases from day one.
+
+Physical centralisation, logical domain separation, application coupling, independent deployability and independent scalability are different things. You can enforce strong domain boundaries while sharing one physical database.
+
+The real problem appears when the cost of changing the topology grows with the number of consumers that depend on the existing topology.
+
+### The single-node ceiling
+
+Docusign's limiting factor was not simply database size. It was SQL Server latch contention: concurrent workers competing for internal engine structures, such as in-memory pages. CPU, storage and memory still had headroom. Adding more cores could actually worsen contention.
+
+Horizontal sharding offers separate engine instances, with independent synchronisation structures, buffer pools and transaction logs. Ordinary table partitioning inside one database does not necessarily remove instance-level bottlenecks.
+
+This is why the solution was architectural rather than just a bigger machine.
+
+![Conceptual decomposition from DSDB into accounts, search, separate domains and envelope shards](/assets/posts/docusign-architecture/decomposition.svg)
+
+_Reconstructed logical view. The specific physical layout is not implied by this diagram._
+
+The team first extracted relatively independent functional domains, including address books, brands, templates and blob metadata. The more demanding step was distributing the envelope workload across databases (EVDB), with a separate consolidated search view (ESDB) using Azure SQL Database Hyperscale.
+
+## Why shard by envelope rather than tenant?
+
+An envelope is the unit of a signature transaction. It can contain documents, recipients and the state required to complete the signing process. Docusign describes envelopes as independent of one another.
+
+That makes the envelope an excellent candidate for a distribution boundary. In domain-driven design terms, it resembles an aggregate root: an entity with its own identity and lifecycle around which related data can be colocated.
+
+![One customer account with six envelopes distributed across three independent shards](/assets/posts/docusign-architecture/envelope-aggregate.svg)
+
+_Conceptual example. Envelope-related records can stay together even when two envelopes from the same account reside on different databases._
+
+### High cardinality is an advantage here
+
+High cardinality of the distribution key does not imply a correspondingly high number of physical shards. There might be billions of distinct envelope IDs, but only a comparatively small fleet of database instances.
+
+| Identifier       | Cardinality                                    |
+| ---------------- | ---------------------------------------------- |
+| Account ID       | Nearly 200 million accounts at migration       |
+| Envelope ID      | Potentially billions; actual total undisclosed |
+| Encoded shard ID | 16 bits, up to 65,536 representable values     |
+
+The upper limit is a mathematical encoding capacity, not a claim about their actual shard count or usable ID range. Some values could be reserved.
+
+What matters is that the distribution key has enough independent values to spread work evenly, and that operations usually remain local to the selected shard.
+
+### The noisy neighbour problem
+
+Imagine a SaaS platform processing one million envelopes for four customers. One customer accounts for 80% of the workload. Sharding by account can concentrate that customer's transactions on a single database, even with a perfectly uniform hash function.
+
+<EnvelopeShardingComparison client:load />
+
+With envelope-based allocation, even the largest account can utilise the combined capacity of multiple shards. The illustration assumes equally expensive envelopes and balanced allocation; actual CPU, I/O and latency may differ substantially from envelope counts.
+
+This is a valuable distinction for any multi-tenant SaaS platform. Tenant isolation is an authorisation boundary. Workload distribution is a scalability boundary. They need not use the same key.
+
+### The price of distribution
+
+The obvious trade-off is that account-wide operations are no longer necessarily local.
+
+| Concern                     | Consequence                                  |
+| --------------------------- | -------------------------------------------- |
+| Account-wide search         | Fan-out or a consolidated read model         |
+| Account-wide deletion       | Coordinated work across shards               |
+| Shard rebalancing           | Requires a relocation strategy               |
+| New shard provisioning      | Does not automatically rebalance old data    |
+| Unequal envelope complexity | Equal record counts need not mean equal load |
+| Shared account state        | May remain a central bottleneck              |
+
+ESDB is particularly interesting here. It provides unified search across both old and new stores without placing that workload on the transaction databases. This resembles CQRS at the persistence layer, though the article does not establish how the projection is maintained or its consistency guarantees.
+
+## Encoding the shard in the UUID
+
+Docusign rejected an envelope-to-shard directory that would grow with the number of envelopes. Instead, it uses UUIDv8 and embeds a two-byte shard identifier.
+
+![Legacy UUIDv4 envelopes route to DSDB; UUIDv8 envelopes route to the encoded shard](/assets/posts/docusign-architecture/uuid-routing.svg)
+
+_Conceptual routing based on Docusign's description. The exact byte layout is not specified here._
+
+This avoids an external lookup for every envelope. It is elegant, especially because the UUID version distinguishes legacy identifiers from the new ones.
+
+However, embedding a permanent physical topology into a permanent business identifier would create another kind of coupling.
+
+### Logical versus physical shards
+
+I would prefer the encoded identifier to represent a logical shard, not a physical database. The logical shard could then be relocated without changing any envelope IDs.
+
+![Proposed logical shard map translating logical partitions into physical database locations](/assets/posts/docusign-architecture/logical-shards.svg)
+
+_Proposed alternative, not a claim about Docusign's implementation._
+
+A mapping table containing billions of envelope IDs is a very different proposition from a small, versioned directory containing a few thousand logical shard IDs. The latter can be cached in each service instance. It introduces some coordination complexity, especially during moves, but preserves the option to consolidate, retire or relocate physical infrastructure.
+
+There is an important limitation: moving a logical shard requires a consistent data transfer and routing transition. Indirection does not make migration free. It makes migration possible without rewriting business identifiers.
+
+The engineering article leaves the exact routing mechanics for its second instalment. Docusign may already implement such indirection. I would be interested in whether they can rebalance existing shards, rather than merely provision additional shards for future writes.
+
+## How does geographic sharding fit in?
+
+This was initially the least obvious part of the article. There are several different dimensions of partitioning at work.
+
+[Docusign's data residency documentation](https://www.docusign.com/privacy/data-residency) identifies five regions for eSignature: the US, Canada, Europe, Australia and Japan. The account's region is determined during provisioning, with a choice available to customers working with a representative. A multinational company can operate accounts in different regions, but Docusign states that existing Agreement Data cannot be moved between regions after provisioning.
+
+The five production sites mentioned in the migration article should not be equated automatically with the five data residency regions. A region can contain multiple sites, as illustrated by the different North American API base URIs.
+
+| Boundary          | Purpose                            | Key         |
+| ----------------- | ---------------------------------- | ----------- |
+| Residency region  | Persistent agreement data location | Region      |
+| Deployment site   | Operational and capacity boundary  | Site        |
+| Tenant            | Authorisation                      | Account ID  |
+| Transaction       | Distribution and consistency       | Envelope ID |
+| Functional domain | Data ownership                     | Domain      |
+
+![Conceptual European and US deployments with independent database layers and envelope shards](/assets/posts/docusign-architecture/geographic-sites.svg)
+
+_Reconstructed example inspired by the Deployment Stamp pattern. The precise deployment topology, shard counts and sharing of ancillary services are not disclosed._
+
+Geographic placement answers where an account's agreement data is stored. Envelope placement answers which database handles a particular transaction within the applicable deployment context. Functional decomposition answers which data store owns a particular type of data.
+
+### The public API exposes the first level of routing
+
+Docusign's [user information endpoint](https://developers.docusign.com/platform/auth/reference/user-info) returns account-specific base URIs. An authenticated client can discover them using:
+
+```http
+GET https://account.docusign.com/oauth/userinfo
+```
+
+A simplified illustrative response might look like this:
+
+```json
+{
+  "accounts": [
+    {
+      "account_id": "...",
+      "base_uri": "https://eu.docusign.net"
+    },
+    {
+      "account_id": "...",
+      "base_uri": "https://na2.docusign.net"
+    }
+  ]
+}
+```
+
+Subsequent API requests use the account's base URI. Docusign documents this in its [API endpoint guidance](https://developers.docusign.com/platform/api-endpoint-base-paths). The API consumer therefore participates in selecting the correct deployment endpoint rather than treating all account requests as globally interchangeable.
+
+### What happens when someone signs from another country?
+
+Consider a German company using a European account that sends an agreement to a signer in Japan.
+
+![A German sender and Japanese recipient access an agreement whose persistent storage remains in Europe](/assets/posts/docusign-architecture/cross-border-signing.svg)
+
+The agreement's persistent storage remains in the European region. Limited transaction data needed for notification, authentication and audit can cross geographic boundaries. The diagram does not imply that every processing operation or all ancillary data stays within Europe.
+
+Geographic data residency is consequently not the same as the current location of a user.
+
+### Are shard IDs globally unique or local?
+
+The article does not establish the namespace of the two-byte shard IDs. Two approaches are possible:
+
+|                   | Globally unique shard IDs               | Site-local shard IDs  |
+| ----------------- | --------------------------------------- | --------------------- |
+| Routing context   | Shard ID                                | Site and shard ID     |
+| Representable IDs | 65,536 globally                         | 65,536 per site       |
+| Allocation        | Coordinated globally                    | Independent per site  |
+| Envelope ID alone | Can locate the shard if globally mapped | Requires site context |
+
+I would favour site-local IDs if callers already have deployment context and no requirement exists to locate arbitrary envelopes globally. But the public API design alone does not establish what internal services need. This is an open question, not a conclusion about their implementation.
+
+What I would particularly like to understand is how automated the provisioning of a new country-specific deployment is. A declarative deployment stamp that includes applications, databases, routing and residency policy is a substantially more valuable capability than just running on Azure.
+
+## The best data migration is sometimes the one you never perform
+
+Docusign took advantage of the lifecycle of the business transaction rather than attempting to transform every historic envelope.
+
+![Migration sequence: prepare, move site, validate, then ramp new envelope creation](/assets/posts/docusign-architecture/migration.svg)
+
+_Simplified migration sequence. Existing envelopes remain on their original path while new ones are routed to EVDB after account enablement._
+
+The team found that moving individual accounts across environments incurred too much network latency because their shared account database was still on-premises. They therefore moved each site's DSDB as a unit, validated the new location and only then gradually enabled envelope sharding. Starting new envelope writes in EVDB closed the straightforward fallback path.
+
+Existing envelopes could finish their lifecycle on DSDB, while new transactions gradually shifted to EVDB. Historical data could remain accessible rather than be immediately relocated. DSDB itself remains necessary for account and user data.
+
+This is the strangler pattern at the data level. If a business object has a natural lifecycle, the passage of time can help retire old functionality.
+
+For instance, an energy supplier could progressively introduce a new pricing engine for new offers, onboard new contracts into a replacement system and leave historical billing periods accessible through the old system. Regulatory obligations, reporting requirements and active contract dependencies still need to be respected. The example is not an argument for abandoning historical data.
+
+## The hidden cost of stored procedures
+
+The migration required changes to roughly 500 stored procedures and validation against more than 35,000 test cases.
+
+The issue is not the existence of stored procedures. It is how easy it becomes to traverse domain boundaries when every table lives in the same schema. SQL joins are cheap to implement, so developers may never see the long-term cost of that coupling.
+
+Moving those joins into an application data access layer brings its own problems: network latency, request amplification, inconsistent views across transactional boundaries and additional failure modes. Distributed transactions can become necessary where atomicity is still required.
+
+For repeatedly accessed cross-domain views, event-driven projections and purpose-built read models may be a better fit than recreating relational joins in application code. The envelope search database is already a promising example of a specialised read model.
+
+## The economic value of a good abstraction
+
+Compare the relational refactoring with the replacement of Sauce, Docusign's proprietary key-value store.
+
+![Stable Sauce interface above legacy storage and a Cosmos DB implementation](/assets/posts/docusign-architecture/storage-interface.svg)
+
+The team could preserve the interface and change the storage implementation to Cosmos DB without modifying callers. The storage migration itself was still nontrivial: maintaining synchronisation and verifying the data across environments required substantial engineering.
+
+|                     | Shared relational data          | Encapsulated key-value store             |
+| ------------------- | ------------------------------- | ---------------------------------------- |
+| Consumer dependency | Internal structures and queries | Stable interface                         |
+| Storage replacement | Broad refactoring               | Implementation change behind interface   |
+| Evolution           | Constrained by dependencies     | More freedom for consumers and providers |
+
+The return on good encapsulation is not just cleaner code today. It is a reduction in the cost of decisions tomorrow that nobody can yet anticipate.
+
+## What this means for other multi-tenant SaaS systems
+
+The pattern is relevant beyond SQL Server. In PostgreSQL with Citus, for example, one could distribute transaction tables by an aggregate identifier and colocate related tables, whilst retaining a tenant identifier for authorisation and row-level security. Tenant-wide operations could then become distributed queries or use a separate projection. Such a design requires careful review of constraint, transaction and RLS semantics for the chosen deployment.
+
+In an energy forecasting and pricing engine, the tenant might be an energy supplier, while the independent workload might be associated with individual meters, forecasts or pricing calculations. Choosing one tenant per physical distribution boundary would constrain the largest supplier to the capacity of that boundary, even if other nodes had spare capacity.
+
+The right key depends on measured access patterns and consistency requirements. It is not necessarily the most obvious business identifier.
+
+## The strategic question: modernisation versus reinvention
+
+There is another dimension to this story that is particularly relevant in the AI era.
+
+Docusign has executed an impressive modernisation programme. But consider how much engineering capacity was required simply to establish a foundation for future innovation. A new competitor may avoid unwinding years of database coupling, replacing proprietary infrastructure and preserving a huge installed base's existing assumptions.
+
+The incumbent, of course, has advantages too: relationships, trust, regulatory knowledge, integrations, distribution and mature product capabilities. Those are not automatically reproducible by generating new code.
+
+AI may reduce the cost of building new systems much faster than it reduces the organisational cost of changing existing ones. Modernising the architecture that protects today's business and building the capabilities required for tomorrow's business are related but different investment decisions.
+
+A full rewrite would have been an inappropriate response to an urgent capacity limit. Docusign's decision to preserve the external application contract and make incremental changes seems entirely rational in that context.
+
+## Overall assessment
+
+| Aspect                      | Assessment                                       |
+| --------------------------- | ------------------------------------------------ |
+| Architectural pragmatism    | Strong                                           |
+| Incremental migration       | Strong                                           |
+| Operational risk management | Strong, based on reported outcomes               |
+| Envelope sharding           | Sensible, with rebalancing questions outstanding |
+| Long-term data architecture | Promising; important details undisclosed         |
+| Cloud economics             | Not yet demonstrated                             |
+| Strategic transformation    | In progress                                      |
+
+Microsoft's customer story reports zero production rollbacks, site-level failover in under five minutes and a reduction of over three seconds in P99 latency for signing completion and envelope submission at the largest North American sites. These are reported vendor case-study results, not independently verified benchmarks.
+
+The most important takeaway is that **evolvability should be a first-class architectural quality attribute**, alongside security, reliability, scalability and performance.
+
+The most valuable architecture is not necessarily the one that best satisfies today's requirements. It is the one that allows the organisation to respond to tomorrow's requirements at the lowest sustainable cost without jeopardising its existing business.
+
+## Sources and scope
+
+- [Josh Meier: Moving eSignature to Azure Meant Sharding its Database First, Part 1](https://www.docusign.com/blog/how-we-migrated-esign-to-microsoft-azure-part-1)
+- [Microsoft: Docusign modernises its eSignature data platform with Azure SQL, 12 November 2026](https://www.microsoft.com/en/customers/story/27599-docusign-azure-sql-database)
+- [Docusign data residency policy](https://www.docusign.com/privacy/data-residency)
+- [Docusign OAuth user information endpoint](https://developers.docusign.com/platform/auth/reference/user-info)
+- [Docusign API endpoint base paths](https://developers.docusign.com/platform/api-endpoint-base-paths)
+- [iText case study: Docusign eSignature and .NET](https://itextpdf.com/resources/case-studies/how-docusign-uses-itext-their-esignature-electronic-signature-solution)
+
+_TL;AI: This article was developed from a conversation with ChatGPT about the published Docusign migration and consolidates AI-assisted analysis, original illustrative diagrams and the author's questions. It is not an insider account of Docusign's infrastructure._
