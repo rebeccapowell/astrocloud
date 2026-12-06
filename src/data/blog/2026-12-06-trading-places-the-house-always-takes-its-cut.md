@@ -16,7 +16,7 @@ tags:
 
 ![An illustrated homage to Trading Places: two financiers explain commodities while Billy Ray gives the viewer a knowing look.](@/assets/images/trading-places-the-house-always-takes-its-cut.webp)
 
-With BTC crashing to under \$45k, I’d like to remind people of this classic scene from the 1983 movie *Trading Places*.
+With BTC crashing to under USD 45k, I’d like to remind people of this classic scene from the 1983 movie _Trading Places_.
 
 <iframe src="https://www.youtube-nocookie.com/embed/ySxHud7abko" title="Trading Places: Duke & Duke explain commodities trading" width="100%" height="315" style="aspect-ratio: 16 / 9; height: auto; border: 0;" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 
@@ -46,7 +46,7 @@ What is particularly striking about the current Bitcoin crash is the asymmetry o
 - Market makers can earn from spreads and trading activity, irrespective of market direction, although they also carry risk.
 - Influencers need people to remain emotionally invested in the narrative.
 
-Bitcoin has now lost approximately two-thirds of its value since its October 2025 peak of \$126,000. Yet the infrastructure facilitating speculation continues to generate fees from that activity, including the panic selling.
+Bitcoin has now lost approximately two-thirds of its value since its October 2025 peak of USD 126,000. Yet the infrastructure facilitating speculation continues to generate fees from that activity, including the panic selling.
 
 Whether the crash has anything to do with growing fears about the future of the cryptographic algorithms underpinning cryptocurrency, or whether we are witnessing the first signs of a more fundamental market collapse, I have no idea.
 
