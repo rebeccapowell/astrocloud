@@ -43,7 +43,7 @@ Perhaps computing is finally becoming genuinely personal.
 
 ## The economics of the first copy are changing
 
-In 1998, Carl Shapiro and Hal Varian published [*Information Rules: A Strategic Guide to the Network Economy*](https://store.hbr.org/product/information-rules-a-strategic-guide-to-the-network-economy/863X). Their analysis starts from an important characteristic of information goods. They typically cost a great deal to produce the first time, but very little to reproduce.
+In 1998, Carl Shapiro and Hal Varian published [_Information Rules: A Strategic Guide to the Network Economy_](https://store.hbr.org/product/information-rules-a-strategic-guide-to-the-network-economy/863X). Their analysis starts from an important characteristic of information goods. They typically cost a great deal to produce the first time, but very little to reproduce.
 
 Software is a classic example. Writing and testing an application can require years of investment. Distributing another copy of the completed application is relatively cheap. A software company can recover those initial costs by selling the same product to many customers.
 
@@ -87,7 +87,7 @@ That is a pattern we should recognise when considering the future of personal so
 
 I wrote earlier this year in [Echoes](/posts/return-on-intelligence-01-echoes) about the business cards I still have from the people I met in San Francisco during the dotcom bubble. Most of the companies represented by those cards no longer exist. The Internet, of course, does.
 
-There was a book that seemed to follow people around the startup scene at the time: [*Net Gain: Expanding Markets Through Virtual Communities*](https://www.johnhagel.com/books/), by John Hagel III and Arthur Armstrong, published by Harvard Business School Press in 1997.
+There was a book that seemed to follow people around the startup scene at the time: [_Net Gain: Expanding Markets Through Virtual Communities_](https://www.johnhagel.com/books/), by John Hagel III and Arthur Armstrong, published by Harvard Business School Press in 1997.
 
 ![A copy of Net Gain from my earlier essay](/assets/posts/ai-series/netgain.jpg)
 
@@ -107,7 +107,7 @@ That is not a contradiction. It is part of the history of the paradigm shift.
 
 ## The narrow viewport of a paradigm shift
 
-Carlota Perez gives us a useful framework for understanding such transitions in her 2002 book, [*Technological Revolutions and Financial Capital: The Dynamics of Bubbles and Golden Ages*](https://carlotaperez.org/books/).
+Carlota Perez gives us a useful framework for understanding such transitions in her 2002 book, [_Technological Revolutions and Financial Capital: The Dynamics of Bubbles and Golden Ages_](https://carlotaperez.org/books/).
 
 In [Chapter 3, page 27](https://carlotaperez.org/wp-content/downloads/books/btr-en/PEREZ_TRFC_Ch%203.pdf#page=6), she describes why technological revolutions attract bursts of entrepreneurial activity:
 
